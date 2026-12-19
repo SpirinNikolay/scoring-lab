@@ -24,7 +24,7 @@ def benchmark(seed, threshold, records=None, depth=5, trees=60):
     else:
         data=np.asarray(records,dtype=float)
         x,y=data[:,:4],data[:,4].astype(int)
-    a,b,c,d = train_test_split(x,y,test_size=.25,stratify=y,random_state=seed)
+    train_x,b,train_y,d = train_test_split(x,y,test_size=.25,stratify=y,random_state=seed)
     noisy = b.copy()
     noisy[:,0] *= np.random.default_rng(seed+1).uniform(.9,1.1,len(b))
     rows = []
@@ -33,7 +33,7 @@ def benchmark(seed, threshold, records=None, depth=5, trees=60):
         ('Дерево решений',DecisionTreeClassifier(max_depth=depth,random_state=seed)),
         ('Случайный лес',RandomForestClassifier(n_estimators=trees,max_depth=8,random_state=seed))]:
         start = time.perf_counter()
-        model.fit(a,c)
+        model.fit(train_x,train_y)
         elapsed = (time.perf_counter()-start)*1000
         p = model.predict_proba(b)[:,1]
         decision = p>=threshold
@@ -45,9 +45,9 @@ def benchmark(seed, threshold, records=None, depth=5, trees=60):
         for t in sorted({max(1,round(threshold*100)-5),round(threshold*100),min(99,round(threshold*100)+5)}):
             decision_t=p>=t/100
             a=100*decision_t[d==0].mean()
-            b=100*(~decision_t[d==1]).mean()
-            c=.4*a+.4*b+20*np.mean(decision_t!=(shifted>=t/100))
-            scenarios.append([t,round(float(a),2),round(float(b),2),round(float(c),2)])
+            missed=100*(~decision_t[d==1]).mean()
+            c=.4*a+.4*missed+20*np.mean(decision_t!=(shifted>=t/100))
+            scenarios.append([t,round(float(a),2),round(float(missed),2),round(float(c),2)])
         index = 100*(.4*reject+.4*approve+.2*flip)
         fpr,tpr,_=roc_curve(d,p)
         points=' '.join(f'{100*u:.2f},{100*(1-v):.2f}' for u,v in zip(fpr,tpr))
@@ -56,5 +56,6 @@ def benchmark(seed, threshold, records=None, depth=5, trees=60):
             flip=round(100*float(flip),2),ms=round(elapsed,2),
             score=round(float(index),2),matrix=[int(v) for v in (tn,fp,fn,tp)]))
     return sorted(rows,key=lambda r:r['score'])
+
 
 

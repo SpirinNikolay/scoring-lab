@@ -242,3 +242,21 @@ def storage(request):
 urlpatterns += [path('storage/',storage),path('register/',register),path('about/',login_required(lambda r:render(r,'about.html',{'p':Policy.objects.get(pk=1)})))]
 
 
+@login_required
+def report(request):
+    with lock,TinyDB(DATA/'runs.json',storage=History) as db:
+        history=db.all()
+    resp=HttpResponse(content_type='text/csv; charset=utf-8')
+    resp['Content-Disposition']='attachment; filename="experiments.csv"'
+    resp.write('\ufeff')
+    writer=csv.writer(resp,delimiter=';')
+    writer.writerow(['Запуск','Дата','Набор','Seed','Порог','Глубина','Деревья','Модель','ROC-AUC','Ошибочные отказы %','Ошибочные выдачи %','Смена решения %','Обучение мс','Токсичность','Экологичность'])
+    for h in history:
+        for r in h['rows']:
+            writer.writerow([h.doc_id,h['date'],h.get('sample') or 'auto',h['seed'],h['t'],h.get('depth',5),h.get('trees',60),r['name'],r['auc'],r['reject'],r['approve'],r['flip'],r['ms'],r['score'],round(100-r['score'],2)])
+    return resp
+urlpatterns.append(path('report/',report))
+
+def server_error(request):
+    return HttpResponse('Операция не завершена. Проверьте доступ к файлам, свободное место и ключ хранилища. Не удаляйте базу и ключ. Вернитесь назад и проверьте журнал.',status=500)
+handler500=server_error

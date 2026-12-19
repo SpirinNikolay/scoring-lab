@@ -14,6 +14,9 @@ class Scenario(TestCase):
             self.assertContains(response,'Случайный лес')
             rows=response.context['run']['rows']
             self.assertEqual(len(rows),3)
+            self.assertEqual(len(self.client.get('/report/').content.splitlines()),4)
+            for model in rows:
+                self.assertEqual(model['scenarios'][1][-1],model['score'])
             for row in rows:
                 self.assertEqual(sum(row['matrix']),2500)
                 self.assertTrue(0<=row['score']<=100)
@@ -82,3 +85,4 @@ class Recovery(TransactionTestCase):
         u.groups.add(Group.objects.get_or_create(name='Аналитик')[0])
         self.assertEqual(self.client.post('/storage/',{}).status_code,403)
         self.assertEqual(self.client.post('/samples/',{}).status_code,200)
+

@@ -20,3 +20,5 @@ LOGIN_URL='/login/'
 LOGIN_REDIRECT_URL='/'
 LOGOUT_REDIRECT_URL='/login/'
 AUTH_PASSWORD_VALIDATORS=[{'NAME':'django.contrib.auth.password_validation.'+s} for s in ('MinimumLengthValidator','CommonPasswordValidator','NumericPasswordValidator')]
+
+INSTALLED_APPS.append('catalog')

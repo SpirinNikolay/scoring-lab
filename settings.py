@@ -22,3 +22,14 @@ LOGOUT_REDIRECT_URL='/login/'
 AUTH_PASSWORD_VALIDATORS=[{'NAME':'django.contrib.auth.password_validation.'+s} for s in ('MinimumLengthValidator','CommonPasswordValidator','NumericPasswordValidator')]
 
 INSTALLED_APPS.append('catalog')
+import os
+if os.getenv('LAB_RESTORE'):
+    import re
+    sub=os.environ['LAB_RESTORE']
+    if not re.fullmatch('restore-[a-zA-Z0-9_-]+',sub) or not (DATA/sub/'app.sqlite3').exists():
+        raise ValueError('Не найдена восстановленная копия')
+    DATA=DATA/sub
+    DATABASES['default']['NAME']=DATA/'app.sqlite3'
+    SESSION_COOKIE_NAME='session_'+sub
+    CSRF_COOKIE_NAME='csrf_'+sub
+MIDDLEWARE.append('control.Control')

@@ -39,13 +39,22 @@ def benchmark(seed, threshold, records=None, depth=5, trees=60):
         decision = p>=threshold
         tn,fp,fn,tp = confusion_matrix(d,decision).ravel()
         reject,approve = fp/(tn+fp),fn/(fn+tp)
-        flip = np.mean(decision != (model.predict_proba(noisy)[:,1]>=threshold))
+        shifted=model.predict_proba(noisy)[:,1]
+        flip = np.mean(decision != (shifted>=threshold))
+        scenarios=[]
+        for t in sorted({max(1,round(threshold*100)-5),round(threshold*100),min(99,round(threshold*100)+5)}):
+            decision_t=p>=t/100
+            a=100*decision_t[d==0].mean()
+            b=100*(~decision_t[d==1]).mean()
+            c=.4*a+.4*b+20*np.mean(decision_t!=(shifted>=t/100))
+            scenarios.append([t,round(float(a),2),round(float(b),2),round(float(c),2)])
         index = 100*(.4*reject+.4*approve+.2*flip)
         fpr,tpr,_=roc_curve(d,p)
         points=' '.join(f'{100*u:.2f},{100*(1-v):.2f}' for u,v in zip(fpr,tpr))
-        rows.append(dict(name=name,points=points,auc=round(float(roc_auc_score(d,p)),4),
+        rows.append(dict(name=name,scenarios=scenarios,points=points,auc=round(float(roc_auc_score(d,p)),4),
             reject=round(100*float(reject),2),approve=round(100*float(approve),2),
             flip=round(100*float(flip),2),ms=round(elapsed,2),
             score=round(float(index),2),matrix=[int(v) for v in (tn,fp,fn,tp)]))
     return sorted(rows,key=lambda r:r['score'])
+
 

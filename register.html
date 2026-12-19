@@ -1,0 +1,1 @@
+{% extends "base.html" %}{% block content %}<section><h1>Регистрация</h1><p>Новые пользователи получают доступ к просмотру общих учебных данных. Роль аналитика назначает администратор.</p><form method="post">{% csrf_token %}{{form.as_p}}<button>Создать аккаунт</button></form></section>{% endblock %}

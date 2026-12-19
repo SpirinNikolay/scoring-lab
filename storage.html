@@ -1,0 +1,20 @@
+{% extends "base.html" %}{% block content %}
+<h1>Хранилище и аудит</h1>
+<section><h2>{{users}} пользователей · {{samples|length}} наборов</h2>
+<table><tr><th>Категория</th><th>Объём</th><th>Байт</th><th>₽ / месяц</th><th>кВт·ч / месяц</th></tr>
+{% for title,size,cost,energy,percent in groups %}<tr><td>{{title}}</td><td><progress max="100" value="{{percent}}"></progress></td><td>{{size}}</td><td>{{cost|floatformat:8}}</td><td>{{energy|floatformat:10}}</td></tr>{% endfor %}</table>
+<p>Прогноз экономии при удалении неактивных данных указан в строке «Без обращений». Период — {{p.dark}} дней. Категории пересекаются. Учитывается объём записей до шифрования, без копий и служебных файлов.</p>
+<small>{{p.source|default:"Тарифы не заданы. Нули не являются измерениями."}} · {{p.price}} ₽ и {{p.energy}} кВт·ч за ГБ в месяц</small></section>
+{% if request.manager %}<section><details {% if form.errors %}open{% endif %}><summary>Правила хранения, тарифы и сведения об авторе</summary>
+<p>Архив по сроку с последнего обращения проверяется при каждом входящем запросе пользователя. Удаление выполняет администратор вручную из архива.</p>
+<form method="post">{% csrf_token %}{{form.as_p}}<button name="op" value="config">Сохранить</button></form></details></section>{% endif %}
+<section><h2>Инвентаризация</h2>
+{% for s in samples %}<details><summary>{{s}} · {{s.size}} Б · {% if s.archived %}Архив{% else %}Активен{% endif %} {% if s.dark %} · Кандидат на очистку{% endif %}</summary>
+<p>{{s.author}} · {{s.category}} · {{s.action}} · создан {{s.created}} · изменён {{s.modified}} · обращение {{s.accessed}}</p><code>SHA-256 {{s.digest}}</code>
+{% if request.manager %}<form method="post" class="flex">{% csrf_token %}<input type="hidden" name="name" value="{{s.pk}}">{% if s.archived %}<button name="op" value="activate">Вернуть</button><label><input type="checkbox" name="confirm" value="yes">Подтверждаю удаление № {{s.pk}}</label><button class="danger" name="op" value="delete">Удалить из базы</button>{% else %}<button name="op" value="archive">В архив</button>{% endif %}</form>{% endif %}</details>{% empty %}Нет сохранённых наборов. <a href="/samples/">Открыть заявки</a>{% endfor %}</section>
+{% if request.manager %}<section><h2>Резервные копии</h2>
+<form method="post" class="flex">{% csrf_token %}<button name="op" value="full">Полная копия</button>{% if copies %}<button name="op" value="increment">Инкрементальная копия</button>{% endif %}</form>
+<p>Восстановление создаёт отдельную папку в data. Рабочие данные остаются на месте.</p>
+{% for name,kind,size in copies %}<form method="post" class="flex">{% csrf_token %}<input type="hidden" name="name" value="{{name}}"><p>{{name}} · {{kind}} · {{size|filesizeformat}}</p><button name="op" value="verify">Проверить</button><button name="op" value="restore">Восстановить</button></form>{% endfor %}</section>{% endif %}
+<section><h2>Журнал действий</h2>{% for e in events %}<p><small>{{e.at|date:"d.m.Y H:i:s"}} · {{e.actor}}</small> {{e.detail}}</p>{% endfor %}
+{% if events.has_previous %}<a href="?page={{events.previous_page_number}}">Назад</a>{% endif %} {{events.number}} / {{events.paginator.num_pages}} {% if events.has_next %}<a href="?page={{events.next_page_number}}">Далее</a>{% endif %}</section>{% endblock %}

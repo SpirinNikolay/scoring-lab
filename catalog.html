@@ -1,7 +1,8 @@
 {% extends "base.html" %}{% block content %}
 <h1>Наборы заявок</h1>
-<div class="cards"><section><h2>Создать 10 000 заявок</h2><form method="post">{% csrf_token %}<label>Номер выборки<input name="seed" type="number" min="0" max="999999" value="42" required></label><p><button>Сгенерировать</button></p></form></section>
+{% if request.editor %}<div class="cards"><section><h2>Создать 10 000 заявок</h2><form method="post">{% csrf_token %}<label>Номер выборки<input name="seed" type="number" min="0" max="999999" value="42" required></label><p><button>Сгенерировать</button></p></form></section>
 <section><h2>Импорт CSV</h2><form method="post" enctype="multipart/form-data">{% csrf_token %}<input type="file" name="csv" accept=".csv" required><p><button>Загрузить</button></p></form><small>UTF-8 · до 5 МБ и 50 000 строк · только учебные данные</small></section></div>
 <section><details><summary>Формат данных и пример CSV</summary><pre>income,amount,load,late,default
 52000,14000,0.31,2,0</pre>Доход и сумма займа положительные до 1 млрд, нагрузка от 0 до 1, число просрочек от 0 до 10 000, дефолт 0 или 1. Для обучения нужно минимум 5 строк каждого класса.</details></section>
-<section><h2>Версии и изменения</h2>{% for s in samples %}<p><a href="/samples/{{s.pk}}/">{{s}}</a> · {{s.created|date:"d.m.Y H:i"}} · {{s.author}} · {{s.action}} {% if s.parent_id %}из № {{s.parent_id}}{% endif %}</p>{% empty %}Создайте первый набор или загрузите CSV.{% endfor %}</section>{% endblock %}
+{% endif %}<section><h2>Версии и изменения</h2>{% for s in samples %}<p><a href="/samples/{{s.pk}}/">{{s}}</a> · {{s.created|date:"d.m.Y H:i"}} · {{s.author}} · {{s.action}} {% if s.parent_id %}из № {{s.parent_id}}{% endif %}</p>{% empty %}Создайте первый набор или загрузите CSV.{% endfor %}</section>{% endblock %}
+

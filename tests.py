@@ -7,7 +7,7 @@ from django.contrib.auth.models import User
 class Scenario(TestCase):
     def test_trial(self):
         self.assertEqual(self.client.get('/').status_code,302)
-        self.client.force_login(User.objects.create_user('test'))
+        self.client.force_login(User.objects.create_user('test',is_superuser=True))
         with TemporaryDirectory() as tmp, patch('urls.DATA',Path(tmp)):
             self.assertTrue(self.client.post('/',{'seed':42,'threshold':0}).context['form'].errors)
             response=self.client.post('/',{'seed':42,'threshold':35},follow=True)
@@ -19,7 +19,7 @@ class Scenario(TestCase):
                 self.assertTrue(0<=row['score']<=100)
 
     def test_samples(self):
-        self.client.force_login(User.objects.create_user('analyst'))
+        self.client.force_login(User.objects.create_user('analyst',is_superuser=True))
         from django.core.files.uploadedfile import SimpleUploadedFile
         content=b'income,amount,load,late,default\n'+b'10000,5000,0.2,0,1\n20000,1000,0.1,1,0\n'*10
         with TemporaryDirectory() as tmp, patch('urls.DATA',Path(tmp)):
@@ -33,3 +33,52 @@ class Scenario(TestCase):
                 response=self.client.post('/',dict(seed=42,threshold=t,sample=1,trees=3),follow=True)
                 self.assertContains(response,'polyline')
             self.assertContains(self.client.get('/?id=2&compare=1'),'Δ в карточках')
+
+from django.test import TransactionTestCase
+from django.utils import timezone
+from datetime import timedelta
+from catalog.models import Sample
+from cryptography.fernet import InvalidToken
+import snapshots, vault, json, hashlib, sqlite3
+
+class Recovery(TransactionTestCase):
+    def test_chain(self):
+        with TemporaryDirectory() as root, patch('snapshots.DATA',Path(root)), patch('vault.DATA',Path(root)), patch('urls.DATA',Path(root)):
+            self.client.force_login(User.objects.create_user('root',is_superuser=True))
+            self.assertContains(self.client.get('/storage/'),'Журнал')
+            self.client.post('/samples/',{'seed':42})
+            s=Sample.objects.get()
+            vault.History(Path(root)/'runs.json').write({'_default':{'1':{'seed':42}}})
+            self.assertEqual(self.client.post('/storage/',{'op':'full'}).status_code,302)
+            first=snapshots.listing()[0]
+            Sample.objects.update(accessed=timezone.now()-timedelta(days=95))
+            self.assertContains(self.client.get('/storage/'),'Кандидат')
+            self.assertTrue(Sample.objects.get().archived)
+            self.assertEqual(self.client.post('/storage/',{'op':'increment'}).status_code,302)
+            last=snapshots.listing()[0]
+            self.assertEqual(snapshots.read(last)['base'],first)
+            self.client.post('/storage/',{'op':'delete','name':s.pk})
+            self.assertTrue(Sample.objects.exists())
+            self.client.post('/storage/',{'op':'delete','name':s.pk,'confirm':'yes'})
+            self.assertFalse(Sample.objects.exists())
+            for key,archived in [(first,0),(last,1)]:
+                restored=snapshots.restore(key).split()[0]
+                folder=Path(root)/restored
+                db=sqlite3.connect(folder/'app.sqlite3')
+                try:
+                    self.assertEqual(db.execute('select archived from catalog_sample').fetchone()[0],archived)
+                finally:
+                    db.close()
+                self.assertEqual(vault.History(folder/'runs.json').read()['_default']['1']['seed'],42)
+            (snapshots.folder()/(first+'.bak')).write_bytes(b'bad')
+            self.assertRaises(InvalidToken,snapshots.restore,last)
+    def test_roles(self):
+        u=User.objects.create_user('viewer')
+        self.client.force_login(u)
+        self.assertContains(self.client.get('/about/'),'Об авторе')
+        for path in ['/','/samples/','/storage/']:
+            self.assertEqual(self.client.post(path,{}).status_code,403)
+        from django.contrib.auth.models import Group
+        u.groups.add(Group.objects.get_or_create(name='Аналитик')[0])
+        self.assertEqual(self.client.post('/storage/',{}).status_code,403)
+        self.assertEqual(self.client.post('/samples/',{}).status_code,200)

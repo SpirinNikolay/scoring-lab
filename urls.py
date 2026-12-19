@@ -37,7 +37,8 @@ def save(request,rows,title,action,parent=None):
     if existing:
         messages.info(request,'Такой набор уже есть. Открыта существующая версия.')
         return redirect('table',existing.pk)
-    sample=Sample.objects.create(title=title,records=rows,digest=digest,author=request.user.username,action=action,parent=parent)
+    sample=Sample.objects.create(size=len(raw),category=parent.category if parent else ('imported' if action=='Импорт CSV' else 'generated'),title=title,records=rows,digest=digest,author=request.user.username,action=action,parent=parent)
+    log(request.user,f'{action} · набор {sample.pk}')
     return redirect('table',sample.pk)
 
 @login_required
@@ -67,11 +68,15 @@ def catalog(request):
             return save(request,rows,f.name[:100],'Импорт CSV')
         except (ValueError,csv.Error,OverflowError):
             messages.error(request,'Проверьте формат и диапазоны значений. Строка или заголовок: '+str(locals().get('line',1)))
-    return render(request,'catalog.html',dict(samples=Sample.objects.defer('records').order_by('-pk')))
+    return render(request,'catalog.html',dict(samples=Sample.objects.filter(archived=False).defer('records').order_by('-pk')))
 
 @login_required
 def table(request,pk):
     s=get_object_or_404(Sample,pk=pk)
+    if s.archived:
+        messages.info(request,'Набор в архиве. Администратор может его активировать.')
+        return redirect('/storage/')
+    Sample.objects.filter(pk=pk).update(accessed=now())
     rows=s.records
     if request.method=='POST':
         try:
@@ -110,7 +115,7 @@ def table(request,pk):
 
 lock=Lock()
 class Trial(forms.Form):
-    sample=forms.ModelChoiceField(queryset=Sample.objects.defer('records').order_by('-pk'),required=False,label='Набор',empty_label='Генерировать заново')
+    sample=forms.ModelChoiceField(queryset=Sample.objects.filter(archived=False).defer('records').order_by('-pk'),required=False,label='Набор',empty_label='Генерировать заново')
     seed=forms.IntegerField(label='Номер выборки / seed',min_value=0,max_value=999999,initial=42)
     threshold=forms.IntegerField(label='Порог отказа, %',min_value=1,max_value=99,initial=35)
     depth=forms.IntegerField(label='Глубина дерева',min_value=1,max_value=20,initial=5,required=False)
@@ -126,12 +131,14 @@ def home(request):
         if records and min(sum(r[-1]==v for r in records) for v in (0,1))<5:
             form.add_error('sample','Для проверки нужно хотя бы 5 заявок каждого класса.')
         else:
+            if sample: Sample.objects.filter(pk=sample.pk).update(accessed=now())
             from experiment import benchmark
             rows=benchmark(seed,t/100,records,depth,trees)
-            with lock,TinyDB(DATA/'runs.json') as db:
+            with lock,TinyDB(DATA/'runs.json',storage=History) as db:
                 i=db.insert(dict(seed=seed,t=t,rows=rows,user=request.user.username,date=localtime().strftime('%d.%m.%Y %H:%M'),sample=sample.pk if sample else None,n=len(records) if records else 10000,depth=depth,trees=trees))
+            log(request.user,f'Запуск № {i} · порог {t}% · seed {seed}')
             return redirect('/?id='+str(i))
-    with lock,TinyDB(DATA/'runs.json') as db:
+    with lock,TinyDB(DATA/'runs.json',storage=History) as db:
         history=list(reversed(db.all()))
     def find(k):
         return next((r for r in history if str(r.doc_id)==request.GET.get(k)),None)
@@ -146,9 +153,92 @@ def home(request):
                 prev=next(x for x in other['rows'] if x['name']==row['name'])
                 row['delta']=format(row['score']-prev['score'],'+.2f')
             row['advice']='Проверьте более низкий порог, чтобы сократить ошибочные выдачи.' if row['approve']>row['reject'] else 'Проверьте более высокий порог, чтобы сократить ошибочные отказы.'
-    return render(request,'lab.html',dict(form=form,run=chosen,history=history,other=other))
+    trend=[(h.doc_id,h['rows'][0]['score'],round(100-h['rows'][0]['score'],2)) for h in history[:12]]
+    return render(request,'lab.html',dict(form=form,run=chosen,history=history,other=other,trend=trend))
 
 urlpatterns=[path('',home),path('login/',LoginView.as_view(template_name='lab.html')),path('logout/',LogoutView.as_view()),path('admin/',admin.site.urls)]
 
 
 urlpatterns += [path('samples/',catalog),path('samples/<int:pk>/',table,name='table')]
+from django.contrib.auth.forms import UserCreationForm
+from django.contrib.auth.models import Group,User
+from django.utils.timezone import now
+from control import Config,Policy,Event,log,archive,ProtectedError,InvalidToken,sqlite3,zlib,timedelta
+from vault import History
+import snapshots
+
+def register(request):
+    form=UserCreationForm(request.POST if request.method=='POST' else None)
+    if form.is_valid():
+        u=form.save()
+        u.groups.add(Group.objects.get_or_create(name='Аудитор')[0])
+        log(u,'Регистрация')
+        return redirect('/login/')
+    return render(request,'register.html',{'form':form})
+
+@login_required
+def storage(request):
+    p=Policy.objects.get(pk=1)
+    form=Config(instance=p)
+    if request.method=='POST':
+        op=request.POST.get('op')
+        try:
+            if op=='config':
+                form=Config(request.POST,instance=p)
+                if form.is_valid():
+                    form.save()
+                    log(request.user,'Изменены настройки '+', '.join(form.changed_data))
+                    return redirect('/storage/')
+                p.refresh_from_db()
+            else:
+                name=request.POST.get('name','')
+                if op in ('full','increment'):
+                    result='Создана копия '+snapshots.create(op=='increment')
+                elif op=='verify':
+                    snapshots.materialize(name)
+                    result='Целостность цепочки подтверждена · '+name
+                elif op=='restore':
+                    result='Восстановлено и проверено · '+snapshots.restore(name)
+                elif op in ('archive','activate','delete'):
+                    s=Sample.objects.get(pk=int(name))
+                    if op=='delete':
+                        if not s.archived or request.POST.get('confirm')!='yes':
+                            raise ValueError
+                        s.delete()
+                        result='Удалён архивный набор № '+name
+                    else:
+                        s.archived=op=='archive'
+                        if not s.archived:
+                            s.accessed=now()
+                        s.save(update_fields=['archived','accessed','modified'])
+                        result=('В архиве № ' if s.archived else 'Активирован № ')+name
+                else:
+                    raise ValueError
+                log(request.user,result)
+                messages.success(request,result)
+                return redirect('/storage/')
+        except ProtectedError:
+            messages.error(request,'Сначала обработайте дочерние версии этого набора.')
+        except (ValueError,InvalidToken,IndexError,KeyError,OSError,sqlite3.Error,zlib.error,Sample.DoesNotExist):
+            messages.error(request,'Операция отменена. Проверьте копии, ключ, номер набора и подтверждение.')
+            log(request.user,'Ошибка операции '+str(op))
+    samples=list(Sample.objects.defer('records').order_by('-pk'))
+    for s in samples:
+        s.dark=s.accessed<=now()-timedelta(days=p.dark)
+    total=sum(s.size for s in samples)
+    dark=sum(s.size for s in samples if s.dark)
+    groups=[]
+    for title,size in [('Все наборы',total),('Без обращений',dark),('Архив',sum(s.size for s in samples if s.archived)),('Импорт CSV',sum(s.size for s in samples if s.category=='imported')),('Синтетические',sum(s.size for s in samples if s.category=='generated'))]:
+        groups.append((title,size,size*p.price/1e9,size*p.energy/1e9,round(size*100/max(total,1))))
+    copies=[]
+    for name in snapshots.listing():
+        try:
+            kind='Инкрементальная' if snapshots.read(name)['base'] else 'Полная'
+        except (InvalidToken,OSError,ValueError,zlib.error,KeyError):
+            kind='Ошибка чтения'
+        copies.append((name,kind,(snapshots.folder()/(name+'.bak')).stat().st_size))
+    return render(request,'storage.html',dict(form=form,p=p,samples=samples,groups=groups,copies=copies,events=Paginator(Event.objects.order_by('-pk'),30).get_page(request.GET.get('page')),users=User.objects.count()))
+
+urlpatterns += [path('storage/',storage),path('register/',register),path('about/',login_required(lambda r:render(r,'about.html',{'p':Policy.objects.get(pk=1)})))]
+
+

@@ -1,13 +1,13 @@
 {% extends "base.html" %}{% load l10n %}{% block content %}
 <a href="/samples/">← Все наборы</a><h1>{{sample}}</h1>
-<section><div class="flex"><a href="/?sample={{sample.pk}}">Выбрать для обучения →</a><a href="?{{params}}&download=1">Скачать выборку CSV</a><button onclick="edit(0)">+ Заявка</button></div>
+<section><div class="flex"><a href="/?sample={{sample.pk}}">Выбрать для обучения →</a><a href="?{{params}}&download=1">Скачать выборку CSV</a>{% if request.editor %}<button onclick="edit(0)">+ Заявка</button>{% endif %}</div>
 <p><small>SHA-256 записей · <code>{{sample.digest}}</code></small></p>
 <form class="flex"><div><label>Поиск по номеру<input name="q" value="{{request.GET.q}}"></label></div>
 <div><label>Исход<select name="out"><option value="">Все</option><option value="0" {% if request.GET.out == '0' %}selected{% endif %}>Возврат</option><option value="1" {% if request.GET.out == '1' %}selected{% endif %}>Дефолт</option></select></label></div>
 <div><label>Сортировка<select name="sort"><option value="0">Номер</option>{% for l in labels %}<option value="{{forloop.counter}}" {% if forloop.counter == order %}selected{% endif %}>{{l}}</option>{% endfor %}</select></label></div><label>По убыванию<input type="checkbox" name="desc" value="1" {% if request.GET.desc %}checked{% endif %}></label><button>Применить</button></form></section>
 <section><h2>Найдено {{page.paginator.count}} из {{sample.records|length}}</h2>
 <table><tr><th>№</th>{% for l in labels %}<th>{{l}}</th>{% endfor %}<th></th></tr>
-{% for r in page %}<tr><td>{{r.0}}</td><td>{{r.1}}</td><td>{{r.2}}</td><td>{{r.3|floatformat:4}}</td><td>{{r.4}}</td><td>{{r.5}}</td><td><button onclick="edit({% localize off %}{{r.0}},{{r.1}},{{r.2}},{{r.3}},{{r.4}},{{r.5}}{% endlocalize %})">Изменить</button></td></tr>{% endfor %}</table>
+{% for r in page %}<tr><td>{{r.0}}</td><td>{{r.1}}</td><td>{{r.2}}</td><td>{{r.3|floatformat:4}}</td><td>{{r.4}}</td><td>{{r.5}}</td><td>{% if request.editor %}<button onclick="edit({% localize off %}{{r.0}},{{r.1}},{{r.2}},{{r.3}},{{r.4}},{{r.5}}{% endlocalize %})">Изменить</button>{% endif %}</td></tr>{% endfor %}</table>
 <p>{% if page.has_previous %}<a href="?{{params}}&page={{page.previous_page_number}}">← Назад</a>{% endif %} · {{page.number}} / {{page.paginator.num_pages}} · {% if page.has_next %}<a href="?{{params}}&page={{page.next_page_number}}">Далее →</a>{% endif %}</p></section>
 <dialog id="modal"><form method="post" id="entry">{% csrf_token %}<input type="hidden" name="row"><h2>Заявка</h2>
 {% for l in labels %}<label>{{l}}<input type="number" step="any" required></label>{% endfor %}
@@ -23,3 +23,4 @@ function edit(i,...values){
  document.querySelector('#modal').showModal()
 }
 </script>{% endblock %}
+

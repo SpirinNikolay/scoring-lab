@@ -1,5 +1,5 @@
 from threading import Lock
-from datetime import datetime
+
 from django.contrib import admin
 from django.contrib.auth.views import LoginView,LogoutView
 from django.contrib.auth.decorators import login_required
@@ -9,7 +9,7 @@ from django import forms
 from django.utils.timezone import localtime
 from tinydb import TinyDB
 from settings import DATA
-from experiment import benchmark
+
 
 lock=Lock()
 class Trial(forms.Form):
@@ -21,6 +21,7 @@ def home(request):
     form=Trial(request.POST if request.method=='POST' else None)
     if form.is_valid():
         seed,t=form.cleaned_data.values()
+        from experiment import benchmark
         rows=benchmark(seed,t/100)
         with lock,TinyDB(DATA/'runs.json') as db:
             i=db.insert(dict(seed=seed,t=t,rows=rows,user=request.user.username,date=localtime().strftime('%d.%m.%Y %H:%M')))
@@ -33,3 +34,4 @@ def home(request):
     return render(request,'lab.html',dict(form=form,run=chosen,history=history))
 
 urlpatterns=[path('',home),path('login/',LoginView.as_view(template_name='lab.html')),path('logout/',LogoutView.as_view()),path('admin/',admin.site.urls)]
+

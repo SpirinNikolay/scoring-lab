@@ -9,12 +9,20 @@
 <p>Архив по сроку с последнего обращения проверяется при каждом входящем запросе пользователя. Удаление выполняет администратор вручную из архива.</p>
 <form method="post">{% csrf_token %}{{form.as_p}}<button name="op" value="config">Сохранить</button></form></details></section>{% endif %}
 <section><h2>Инвентаризация</h2>
-{% for s in samples %}<details><summary>{{s}} · {{s.size}} Б · {% if s.archived %}Архив{% else %}Активен{% endif %} {% if s.dark %} · Кандидат на очистку{% endif %}</summary>
+<form class="flex">
+<div><label>Название, владелец, SHA-256<input name="q" value="{{request.GET.q}}"></label></div>
+<div><label>Источник<select name="category"><option value="">Все</option><option value="imported" {% if request.GET.category == "imported" %}selected{% endif %}>CSV</option><option value="generated" {% if request.GET.category == "generated" %}selected{% endif %}>Генератор</option></select></label></div>
+<div><label>От, байт<input type="number" min="0" name="minimum" value="{{request.GET.minimum}}"></label></div>
+<div><label>Обращение до включительно<input type="date" name="before" value="{{request.GET.before}}"></label></div>
+<button>Найти</button><a href="/storage/">Сбросить</a></form>
+<p>Найдено {{inventory|length}} из {{samples|length}}</p>
+{% for s in inventory %}<details><summary>{{s}} · {{s.size}} Б · {% if s.archived %}Архив{% else %}Активен{% endif %} {% if s.dark %} · Кандидат на очистку{% endif %}</summary>
 <p>{{s.author}} · {{s.category}} · {{s.action}} · создан {{s.created}} · изменён {{s.modified}} · обращение {{s.accessed}}</p><code>SHA-256 {{s.digest}}</code>
-{% if request.manager %}<form method="post" class="flex">{% csrf_token %}<input type="hidden" name="name" value="{{s.pk}}">{% if s.archived %}<button name="op" value="activate">Вернуть</button><label><input type="checkbox" name="confirm" value="yes">Подтверждаю удаление № {{s.pk}}</label><button class="danger" name="op" value="delete">Удалить из базы</button>{% else %}<button name="op" value="archive">В архив</button>{% endif %}</form>{% endif %}</details>{% empty %}Нет сохранённых наборов. <a href="/samples/">Открыть заявки</a>{% endfor %}</section>
+{% if request.manager %}<form method="post" class="flex">{% csrf_token %}<input type="hidden" name="name" value="{{s.pk}}">{% if s.archived %}<button name="op" value="activate">Вернуть</button><label><input type="checkbox" name="confirm" value="yes">Подтверждаю удаление № {{s.pk}}</label><button class="danger" name="op" value="delete">Удалить из базы</button>{% else %}<button name="op" value="archive">В архив</button>{% endif %}</form>{% endif %}</details>{% empty %}Наборы не найдены. <a href="/samples/">Открыть заявки</a>{% endfor %}</section>
 {% if request.manager %}<section><h2>Резервные копии</h2>
 <form method="post" class="flex">{% csrf_token %}<button name="op" value="full">Полная копия</button>{% if copies %}<button name="op" value="increment">Инкрементальная копия</button>{% endif %}</form>
 <p>Восстановление создаёт отдельную папку в data. Рабочие данные остаются на месте.</p>
 {% for name,kind,size in copies %}<form method="post" class="flex">{% csrf_token %}<input type="hidden" name="name" value="{{name}}"><p>{{name}} · {{kind}} · {{size|filesizeformat}}</p><button name="op" value="verify">Проверить</button><button name="op" value="restore">Восстановить</button></form>{% endfor %}</section>{% endif %}
 <section><h2>Журнал действий</h2>{% for e in events %}<p><small>{{e.at|date:"d.m.Y H:i:s"}} · {{e.actor}}</small> {{e.detail}}</p>{% endfor %}
 {% if events.has_previous %}<a href="?page={{events.previous_page_number}}">Назад</a>{% endif %} {{events.number}} / {{events.paginator.num_pages}} {% if events.has_next %}<a href="?page={{events.next_page_number}}">Далее</a>{% endif %}</section>{% endblock %}
+

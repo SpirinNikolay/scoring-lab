@@ -18,6 +18,8 @@ class Scenario(TestCase):
             for model in rows:
                 self.assertEqual(model['scenarios'][1][-1],model['score'])
             for row in rows:
+                self.assertGreater(row['peak'],0)
+                self.assertGreaterEqual(row['predict'],0)
                 self.assertEqual(sum(row['matrix']),2500)
                 self.assertTrue(0<=row['score']<=100)
 
@@ -85,4 +87,36 @@ class Recovery(TransactionTestCase):
         u.groups.add(Group.objects.get_or_create(name='Аналитик')[0])
         self.assertEqual(self.client.post('/storage/',{}).status_code,403)
         self.assertEqual(self.client.post('/samples/',{}).status_code,200)
+
+class FinalChecks(TestCase):
+    def setUp(self):
+        self.client.force_login(User.objects.create_user('manager',is_superuser=True))
+
+    def test_profile_and_tariffs(self):
+        from django.db import connection
+        result=self.client.post('/storage/',dict(op='config',generated=90,imported=180,dark=30,price=2.376,energy=.000468,source='Example',author='Example Author'),follow=True)
+        self.assertContains(result,'Example Author')
+        self.assertContains(self.client.get('/about/'),'Example Author')
+        with connection.cursor() as c:
+            c.execute('SELECT author FROM catalog_policy')
+            self.assertTrue(c.fetchone()[0].startswith('sealed:'))
+            c.execute('SELECT actor,detail FROM catalog_event')
+            self.assertTrue(all(v.startswith('sealed:') for row in c.fetchall() for v in row))
+
+    def test_catalog_filters(self):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        content=b'income,amount,load,late,default\n'+b'10000,5000,0.2,0,1\n20000,1000,0.1,1,0\n'*10
+        for _ in range(2):
+            self.client.post('/samples/',{'csv':SimpleUploadedFile('audit.csv',content)})
+        self.assertEqual(Sample.objects.count(),1)
+        self.assertEqual(self.client.get('/storage/?q=audit&category=imported').context['inventory'][0].title,'audit.csv')
+        self.assertEqual(self.client.get('/storage/?minimum=9999999').context['inventory'],[])
+        self.assertEqual(self.client.get('/samples/1/').context['repeated'],18)
+        self.assertEqual(self.client.get('/storage/?before=2000-01-01').context['inventory'],[])
+
+    def test_invalid_upload(self):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        response=self.client.post('/samples/',{'csv':SimpleUploadedFile('bad.csv',b'wrong\n-1')})
+        self.assertContains(response,'Проверьте формат')
+        self.assertFalse(Sample.objects.exists())
 

@@ -111,7 +111,8 @@ def table(request,pk):
         return response
     params=request.GET.copy()
     params.pop('page',None)
-    return render(request,'table.html',dict(sample=s,page=Paginator(data,25).get_page(request.GET.get('page')),params=params.urlencode(),labels=labels,order=order))
+    repeated=len(rows)-len({tuple(r) for r in rows})
+    return render(request,'table.html',dict(sample=s,repeated=repeated,page=Paginator(data,25).get_page(request.GET.get('page')),params=params.urlencode(),labels=labels,order=order))
 
 lock=Lock()
 class Trial(forms.Form):
@@ -153,8 +154,15 @@ def home(request):
                 prev=next(x for x in other['rows'] if x['name']==row['name'])
                 row['delta']=format(row['score']-prev['score'],'+.2f')
             row['advice']='Проверьте более низкий порог, чтобы сократить ошибочные выдачи.' if row['approve']>row['reject'] else 'Проверьте более высокий порог, чтобы сократить ошибочные отказы.'
+            if row.get('scenarios'):
+                best=min(row['scenarios'],key=lambda x:x[3])
+                change=round(row['score']-best[3],2)
+                if change>0:
+                    row['advice']=f'На этой выборке порог {best[0]}% снижает индекс на {change:.2f} п. Ложные отказы {best[1]}%, ошибочные выдачи {best[2]}%. Проверьте эффект на независимой выборке.'
+                else:
+                    row['advice']='Соседние пороги не снизили индекс. Для проверки устойчивости повторите сравнение с другим seed.'
     trend=[(h.doc_id,h['rows'][0]['score'],round(100-h['rows'][0]['score'],2)) for h in history[:12]]
-    return render(request,'lab.html',dict(form=form,run=chosen,history=history,other=other,trend=trend))
+    return render(request,'lab.html',dict(form=form,run=chosen,history=history,other=other,trend=trend,eco=round(100-chosen["rows"][0]["score"],2) if chosen else None))
 
 urlpatterns=[path('',home),path('login/',LoginView.as_view(template_name='lab.html')),path('logout/',LogoutView.as_view()),path('admin/',admin.site.urls)]
 
@@ -227,6 +235,17 @@ def storage(request):
         s.dark=s.accessed<=now()-timedelta(days=p.dark)
     total=sum(s.size for s in samples)
     dark=sum(s.size for s in samples if s.dark)
+    q=request.GET.get('q','').strip().casefold()
+    category=request.GET.get('category','')
+    minimum=request.GET.get('minimum','')
+    minsize=int(minimum) if minimum.isascii() and minimum.isdigit() and len(minimum)<16 else 0
+    before=forms.DateField(required=False,input_formats=['%Y-%m-%d'])
+    try:
+        until=before.clean(request.GET.get('before'))
+    except forms.ValidationError:
+        until=None
+    from django.utils.timezone import localdate
+    inventory=[s for s in samples if (not category or s.category==category) and s.size>=minsize and (not until or localdate(s.accessed)<=until) and q in f'{s.title} {s.author} {s.digest}'.casefold()]
     groups=[]
     for title,size in [('Все наборы',total),('Без обращений',dark),('Архив',sum(s.size for s in samples if s.archived)),('Импорт CSV',sum(s.size for s in samples if s.category=='imported')),('Синтетические',sum(s.size for s in samples if s.category=='generated'))]:
         groups.append((title,size,size*p.price/1e9,size*p.energy/1e9,round(size*100/max(total,1))))
@@ -237,7 +256,7 @@ def storage(request):
         except (InvalidToken,OSError,ValueError,zlib.error,KeyError):
             kind='Ошибка чтения'
         copies.append((name,kind,(snapshots.folder()/(name+'.bak')).stat().st_size))
-    return render(request,'storage.html',dict(form=form,p=p,samples=samples,groups=groups,copies=copies,events=Paginator(Event.objects.order_by('-pk'),30).get_page(request.GET.get('page')),users=User.objects.count()))
+    return render(request,'storage.html',dict(form=form,p=p,samples=samples,inventory=inventory,groups=groups,copies=copies,events=Paginator(Event.objects.order_by('-pk'),30).get_page(request.GET.get('page')),users=User.objects.count()))
 
 urlpatterns += [path('storage/',storage),path('register/',register),path('about/',login_required(lambda r:render(r,'about.html',{'p':Policy.objects.get(pk=1)})))]
 
@@ -250,13 +269,15 @@ def report(request):
     resp['Content-Disposition']='attachment; filename="experiments.csv"'
     resp.write('\ufeff')
     writer=csv.writer(resp,delimiter=';')
-    writer.writerow(['Запуск','Дата','Набор','Seed','Порог','Глубина','Деревья','Модель','ROC-AUC','Ошибочные отказы %','Ошибочные выдачи %','Смена решения %','Обучение мс','Токсичность','Экологичность'])
+    writer.writerow(['Запуск','Дата','Набор','Seed','Порог','Глубина','Деревья','Модель','ROC-AUC','Ошибочные отказы %','Ошибочные выдачи %','Смена решения %','Обучение мс','Токсичность','Экологичность','Пик Python МиБ','Прогноз мс'])
     for h in history:
         for r in h['rows']:
-            writer.writerow([h.doc_id,h['date'],h.get('sample') or 'auto',h['seed'],h['t'],h.get('depth',5),h.get('trees',60),r['name'],r['auc'],r['reject'],r['approve'],r['flip'],r['ms'],r['score'],round(100-r['score'],2)])
+            writer.writerow([h.doc_id,h['date'],h.get('sample') or 'auto',h['seed'],h['t'],h.get('depth',5),h.get('trees',60),r['name'],r['auc'],r['reject'],r['approve'],r['flip'],r['ms'],r['score'],round(100-r['score'],2),r.get('peak',''),r.get('predict','')])
     return resp
 urlpatterns.append(path('report/',report))
 
 def server_error(request):
     return HttpResponse('Операция не завершена. Проверьте доступ к файлам, свободное место и ключ хранилища. Не удаляйте базу и ключ. Вернитесь назад и проверьте журнал.',status=500)
 handler500=server_error
+
+

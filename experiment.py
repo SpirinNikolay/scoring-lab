@@ -1,5 +1,5 @@
 """Reproducible simulation and offline benchmark."""
-import time
+import time, tracemalloc
 import numpy as np
 from sklearn.model_selection import train_test_split
 from sklearn.linear_model import LogisticRegression
@@ -32,10 +32,17 @@ def benchmark(seed, threshold, records=None, depth=5, trees=60):
         ('Логистическая регрессия',make_pipeline(StandardScaler(),LogisticRegression())),
         ('Дерево решений',DecisionTreeClassifier(max_depth=depth,random_state=seed)),
         ('Случайный лес',RandomForestClassifier(n_estimators=trees,max_depth=8,random_state=seed))]:
+        tracemalloc.start()
         start = time.perf_counter()
-        model.fit(train_x,train_y)
+        try:
+            model.fit(train_x,train_y)
+        finally:
+            peak=tracemalloc.get_traced_memory()[1]
+            tracemalloc.stop()
         elapsed = (time.perf_counter()-start)*1000
+        prediction_start=time.perf_counter()
         p = model.predict_proba(b)[:,1]
+        prediction_ms=1000*(time.perf_counter()-prediction_start)
         decision = p>=threshold
         tn,fp,fn,tp = confusion_matrix(d,decision).ravel()
         reject,approve = fp/(tn+fp),fn/(fn+tp)
@@ -51,11 +58,12 @@ def benchmark(seed, threshold, records=None, depth=5, trees=60):
         index = 100*(.4*reject+.4*approve+.2*flip)
         fpr,tpr,_=roc_curve(d,p)
         points=' '.join(f'{100*u:.2f},{100*(1-v):.2f}' for u,v in zip(fpr,tpr))
-        rows.append(dict(name=name,scenarios=scenarios,points=points,auc=round(float(roc_auc_score(d,p)),4),
+        rows.append(dict(name=name,peak=round(peak/1048576,3),predict=round(prediction_ms,3),scenarios=scenarios,points=points,auc=round(float(roc_auc_score(d,p)),4),
             reject=round(100*float(reject),2),approve=round(100*float(approve),2),
             flip=round(100*float(flip),2),ms=round(elapsed,2),
             score=round(float(index),2),matrix=[int(v) for v in (tn,fp,fn,tp)]))
     return sorted(rows,key=lambda r:r['score'])
+
 
 
 

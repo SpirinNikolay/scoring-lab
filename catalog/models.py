@@ -12,10 +12,21 @@ class ProtectedRows(models.JSONField):
             return cipher().encrypt(json.dumps(value,separators=(',',':')).encode()).decode()
         return value
 
+class ProtectedText(models.TextField):
+    def from_db_value(self,value,expression,connection):
+        if value and value.startswith('sealed:'):
+            return cipher().decrypt(value[7:].encode()).decode()
+        return value
+
+    def get_prep_value(self,value):
+        if not value:
+            return value
+        return 'sealed:'+cipher().encrypt(str(value).encode()).decode()
+
 class Event(models.Model):
     at=models.DateTimeField(auto_now_add=True)
-    actor=models.CharField(max_length=150)
-    detail=models.TextField()
+    actor=ProtectedText()
+    detail=ProtectedText()
 
 class Policy(models.Model):
     generated=models.PositiveIntegerField(default=90)
@@ -24,11 +35,11 @@ class Policy(models.Model):
     price=models.FloatField(default=0)
     energy=models.FloatField(default=0)
     source=models.CharField(max_length=300,blank=True)
-    author=models.TextField(blank=True)
+    author=ProtectedText(blank=True)
 
 
 class Sample(models.Model):
-    title=models.CharField(max_length=100)
+    title=ProtectedText()
     digest=models.CharField(max_length=64,db_index=True)
     records=ProtectedRows()
     category=models.CharField(max_length=16,default='generated')
@@ -36,10 +47,11 @@ class Sample(models.Model):
     modified=models.DateTimeField(auto_now=True)
     size=models.PositiveIntegerField(default=0)
     archived=models.BooleanField(default=False)
-    author=models.CharField(max_length=150)
+    author=ProtectedText()
     created=models.DateTimeField(auto_now_add=True)
     action=models.CharField(max_length=150)
     parent=models.ForeignKey('self',null=True,on_delete=models.PROTECT)
     def __str__(self):
         return f'{self.title} · №{self.pk}'
+
 
